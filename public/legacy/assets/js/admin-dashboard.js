@@ -729,6 +729,8 @@ if (couponButton && !document.getElementById('c-description')) {
 couponButton.id = 'c-submit';
 couponButton.insertAdjacentHTML('beforebegin', `
 <textarea id="c-description" rows="2" placeholder="Short checkout description" class="w-full p-2 border rounded mb-3 outline-none focus:border-yellow-500"></textarea>
+<label class="flex items-center gap-2 text-sm mb-2"><input id="c-gift-enabled" type="checkbox" onchange="toggleCouponGiftFields()" class="accent-yellow-500"> Add a free gift above a cart value</label>
+<div id="c-gift-fields" class="hidden border rounded p-3 mb-3"><label class="block text-xs font-semibold mb-1">Minimum cart value for gift (₹)</label><input id="c-gift-min" type="number" min="0" placeholder="899" class="w-full p-2 border rounded mb-2"><label class="block text-xs font-semibold mb-1">Gift product (optional; blank = surprise gift)</label><select id="c-gift-product" class="w-full p-2 border rounded mb-2"><option value="">Surprise gift (no product shown)</option></select><label class="block text-xs font-semibold mb-1">Displayed gift worth (₹)</label><input id="c-gift-worth" type="number" min="0" placeholder="150" class="w-full p-2 border rounded"><p class="text-xs text-gray-500 mt-2">Checkout will show the gift and its stated value after the threshold is reached.</p></div>
 <div class="grid grid-cols-2 gap-2 mb-3"><input id="c-start" type="datetime-local" title="Start date" class="p-2 border rounded text-xs"><input id="c-end" type="datetime-local" title="End date" class="p-2 border rounded text-xs"></div>
 <label class="flex items-center gap-2 text-sm mb-2"><input id="c-visible" type="checkbox" class="accent-yellow-500"> Show coupon in checkout suggestions</label>
 <label class="flex items-center gap-2 text-sm mb-2"><input id="c-ribbon" type="checkbox" class="accent-yellow-500"> Show coupon on homepage ribbon</label>
@@ -822,13 +824,15 @@ async function cancelEmailCampaign(id) { if (!confirm('Cancel this queued email 
 async function loadCoupons() {
 ensurePromotionAdminUI();
 try {
+const giftSelect=document.getElementById('c-gift-product');
+if(giftSelect&&giftSelect.options.length===1){const{ok:productsOk,body:productsBody}=await adminFetch('/api/admin/products');if(productsOk)giftSelect.insertAdjacentHTML('beforeend',(productsBody.products||[]).map(product=>`<option value="${escapeHtml(product._id||product.id)}">${escapeHtml(product.name)}</option>`).join(''));}
 const { ok, body } = await adminFetch('/api/admin/coupons');
 if (ok) {
 adminCapabilities={...adminCapabilities,adminCouponMutations:true};
 adminCoupons = body.coupons || [];
 document.getElementById('coupons-tbody').innerHTML = adminCoupons.map(c => `
 <tr class="hover:bg-gray-50 border-b border-gray-100">
-<td class="p-3"><div class="font-bold text-sm uppercase">${escapeHtml(c.code)}</div><div class="tiny text-gray-500">${escapeHtml(c.description || '')}</div></td>
+<td class="p-3"><div class="font-bold text-sm uppercase">${escapeHtml(c.code)}</div><div class="tiny text-gray-500">${escapeHtml(c.description || '')}${c.freeGiftEnabled?` · Add ₹${Number(c.freeGiftMinCartValue||0).toLocaleString('en-IN')} for free gift${Number(c.freeGiftWorth||0)>0?` worth ₹${Number(c.freeGiftWorth).toLocaleString('en-IN')}`:''}`:''}</div></td>
 <td class="p-3 text-sm capitalize">${c.discountType}</td>
 <td class="p-3 text-sm">${c.discountType === 'percentage' ? c.discountValue + '%' : formatINR(c.discountValue)}</td>
 <td class="p-3 text-sm">${formatINR(c.minOrderValue)}</td>
@@ -849,18 +853,23 @@ const showInRibbon = !!document.getElementById('c-ribbon')?.checked;
 const isActive = document.getElementById('c-active')?.checked !== false;
 const startAt = document.getElementById('c-start')?.value || null;
 const endAt = document.getElementById('c-end')?.value || null;
+const freeGiftEnabled=!!document.getElementById('c-gift-enabled')?.checked;
+const freeGiftMinCartValue=Number(document.getElementById('c-gift-min')?.value)||0;
+const freeGiftProductId=document.getElementById('c-gift-product')?.value||'';
+const freeGiftWorth=Number(document.getElementById('c-gift-worth')?.value)||0;
 const msg = document.getElementById('c-msg');
 if(!code || !discountValue) return msg.textContent = 'Fill required fields';
 try {
 const endpoint=editingCouponId?`/api/admin/coupons/${editingCouponId}`:'/api/admin/coupons';
-const { ok, body } = await adminFetch(endpoint, { method: editingCouponId?'PUT':'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, discountType, discountValue, minOrderValue, description, showInCheckoutSuggestions, showInRibbon, isActive, startAt, endAt }) });
+const { ok, body } = await adminFetch(endpoint, { method: editingCouponId?'PUT':'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, discountType, discountValue, minOrderValue, description, showInCheckoutSuggestions, showInRibbon, isActive, startAt, endAt, freeGiftEnabled, freeGiftMinCartValue, freeGiftProductId, freeGiftWorth }) });
 if(ok) { msg.textContent = editingCouponId?'Coupon updated!':'Coupon created!'; msg.className='text-green-600 text-xs mt-2'; cancelCouponEdit(); await loadCoupons(); }
 else throw new Error(body.error || 'Failed to create coupon');
 } catch (err) { msg.textContent = err.message||'Failed to save coupon'; msg.className='text-red-600 text-xs mt-2'; }
 }
 function localDateTime(value){if(!value)return'';const date=new Date(value);if(Number.isNaN(date.getTime()))return'';return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);}
-function editCoupon(id){const c=adminCoupons.find(item=>String(item._id)===String(id));if(!c)return;editingCouponId=id;document.getElementById('c-code').value=c.code||'';document.getElementById('c-code').disabled=true;document.getElementById('c-type').value=c.discountType||'percentage';document.getElementById('c-value').value=c.discountValue??'';document.getElementById('c-min').value=c.minOrderValue??0;document.getElementById('c-description').value=c.description||'';document.getElementById('c-start').value=localDateTime(c.startAt);document.getElementById('c-end').value=localDateTime(c.endAt);document.getElementById('c-visible').checked=!!c.showInCheckoutSuggestions;document.getElementById('c-ribbon').checked=!!c.showInRibbon;document.getElementById('c-active').checked=c.isActive!==false;document.getElementById('c-submit').textContent='Save Coupon Changes';document.getElementById('c-cancel-edit').classList.remove('hidden');document.getElementById('c-submit').scrollIntoView({behavior:'smooth',block:'center'});}
-function cancelCouponEdit(){editingCouponId=null;['c-code','c-value','c-min','c-description','c-start','c-end'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});document.getElementById('c-code').disabled=false;document.getElementById('c-visible').checked=false;document.getElementById('c-ribbon').checked=false;document.getElementById('c-active').checked=true;document.getElementById('c-submit').textContent='Create Coupon';document.getElementById('c-cancel-edit').classList.add('hidden');}
+function toggleCouponGiftFields(){document.getElementById('c-gift-fields')?.classList.toggle('hidden',!document.getElementById('c-gift-enabled')?.checked);}
+function editCoupon(id){const c=adminCoupons.find(item=>String(item._id)===String(id));if(!c)return;editingCouponId=id;document.getElementById('c-code').value=c.code||'';document.getElementById('c-code').disabled=true;document.getElementById('c-type').value=c.discountType||'percentage';document.getElementById('c-value').value=c.discountValue??'';document.getElementById('c-min').value=c.minOrderValue??0;document.getElementById('c-description').value=c.description||'';document.getElementById('c-start').value=localDateTime(c.startAt);document.getElementById('c-end').value=localDateTime(c.endAt);document.getElementById('c-visible').checked=!!c.showInCheckoutSuggestions;document.getElementById('c-ribbon').checked=!!c.showInRibbon;document.getElementById('c-active').checked=c.isActive!==false;document.getElementById('c-gift-enabled').checked=!!c.freeGiftEnabled;document.getElementById('c-gift-min').value=c.freeGiftMinCartValue??'';document.getElementById('c-gift-product').value=c.freeGiftProductId||'';document.getElementById('c-gift-worth').value=c.freeGiftWorth??'';toggleCouponGiftFields();document.getElementById('c-submit').textContent='Save Coupon Changes';document.getElementById('c-cancel-edit').classList.remove('hidden');document.getElementById('c-submit').scrollIntoView({behavior:'smooth',block:'center'});}
+function cancelCouponEdit(){editingCouponId=null;['c-code','c-value','c-min','c-description','c-start','c-end'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});document.getElementById('c-code').disabled=false;document.getElementById('c-visible').checked=false;document.getElementById('c-ribbon').checked=false;document.getElementById('c-active').checked=true;document.getElementById('c-gift-enabled').checked=false;document.getElementById('c-gift-min').value='';document.getElementById('c-gift-product').value='';document.getElementById('c-gift-worth').value='';toggleCouponGiftFields();document.getElementById('c-submit').textContent='Create Coupon';document.getElementById('c-cancel-edit').classList.add('hidden');}
 async function updateCouponSetting(id, patch, input) {
 if(!adminCapabilities?.adminCouponMutations){if(input)input.checked=!input.checked;return alert(outdatedBackendMessage());}
 const field=Object.keys(patch)[0],desired=patch[field],previous=adminCoupons.find(item=>String(item._id)===String(id))?.[field];

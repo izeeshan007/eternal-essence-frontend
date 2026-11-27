@@ -1071,6 +1071,7 @@ setTimeout(() => filterBar.classList.remove('ring-2', 'ring-yellow-400', 'rounde
 const cart = [];
 let discountAmount = 0;
 let appliedCoupon = null;
+let appliedCouponGift = null;
 const COD_CHARGE = 19;
 let editingCartIndex = null;
 let editingCartRowIndex = null;
@@ -1588,16 +1589,18 @@ return rule.discountType === 'percentage'
 : `₹${Number(rule.discountValue).toLocaleString('en-IN')} set saving`;
 }
 function formatGift(rule) {
-if (!rule?.freeGiftEnabled) return null;
+if (!rule || rule.freeGiftEnabled === false) return null;
 return {
 productId: rule.freeGiftProductId || '',
 name: rule.freeGiftName || 'Surprise perfume',
 size: rule.freeGiftSize || '',
 type: rule.freeGiftType || '',
-image: rule.freeGiftImage || ''
+  image: rule.freeGiftImage || '',
+  worth: Number(rule.freeGiftWorth || 0)
 };
 }
 function getCartValueGift(subtotalAfterDiscount) {
+if (appliedCouponGift) return { freeGiftEnabled: true, freeGiftProductId: appliedCouponGift.productId || '', freeGiftName: appliedCouponGift.name || 'Surprise gift', freeGiftSize: appliedCouponGift.size || '', freeGiftType: appliedCouponGift.type || '', freeGiftImage: '', freeGiftWorth: Number(appliedCouponGift.worth || 0) };
 return (bundleRules || [])
 .filter(rule => rule.isActive !== false && rule.freeGiftEnabled && Number(rule.minCartValue || 0) > 0 && subtotalAfterDiscount >= Number(rule.minCartValue))
 .sort((a, b) => Number(b.minCartValue || 0) - Number(a.minCartValue || 0))[0] || null;
@@ -2170,7 +2173,7 @@ freeMsg.innerHTML = `Add <strong>₹${amountForFree.toLocaleString('en-IN')}</st
 const cartGift = formatGift(totals.cartValueGift);
 if (cartGift) {
 freeMsg.classList.remove('hidden');
-freeMsg.innerHTML = `<strong>Free gift unlocked:</strong> ${cartGift.name} ${cartGift.size || ''}`;
+freeMsg.innerHTML = `<strong>Free gift unlocked:</strong> ${cartGift.name} ${cartGift.size || ''}${cartGift.worth ? ` · worth ₹${Number(cartGift.worth).toLocaleString('en-IN')}` : ''}`;
 } else {
 freeMsg.classList.add('hidden');
 }
@@ -2405,7 +2408,7 @@ const msg = document.getElementById('coupon-message');
 if (!input || !msg) return;
 const code = input.value.trim().toUpperCase();
 const subtotal = cart.reduce((s,it)=>s + cartItemLineTotal(it),0);
-discountAmount = 0; appliedCoupon = null;
+discountAmount = 0; appliedCoupon = null; appliedCouponGift = null;
 msg.classList.remove('hidden', 'text-green-600', 'text-red-600');
 if (!code) { msg.textContent = 'Please enter a coupon code.'; msg.classList.add('text-red-600'); renderCart(); return; }
 if (subtotal === 0) { msg.textContent = 'Add items to cart first.'; msg.classList.add('text-red-600'); return; }
@@ -2418,6 +2421,7 @@ const data = await res.json();
 if (data.success) {
 discountAmount = data.discountAmount;
 appliedCoupon = data.code;
+appliedCouponGift = data.quote?.freeGift || null;
 msg.textContent = `Coupon applied! You saved ₹${discountAmount}.`;
 msg.classList.add('text-green-600');
 } else {
@@ -2469,7 +2473,7 @@ if(appliedCoupon)appliedCouponRefreshTimer=setTimeout(refreshAppliedCoupon,220);
 }
 async function refreshAppliedCoupon(){
 if(!appliedCoupon||!cart.length)return;
-try{const res=await fetch(`${BACKEND_BASE_URL}/api/orders/validate-coupon`,{method:'POST',headers:{'Content-Type':'application/json',...(authToken?{Authorization:`Bearer ${authToken}`}:{})},body:JSON.stringify({code:appliedCoupon,cart:commerceCartPayload(),phone:document.getElementById('ship-phone')?.value||currentUser?.phone||''})});const data=await res.json();if(!res.ok||!data.success){appliedCoupon=null;discountAmount=0;saveCartToStorage();const message=document.getElementById('coupon-message');if(message){message.textContent=data.error||'This coupon no longer applies to the cart.';message.className='text-sm mt-2 text-red-600';}renderCart();return;}const nextDiscount=Number(data.discountAmount||0);if(nextDiscount!==discountAmount){discountAmount=nextDiscount;saveCartToStorage();renderCart();}}catch{}
+try{const res=await fetch(`${BACKEND_BASE_URL}/api/orders/validate-coupon`,{method:'POST',headers:{'Content-Type':'application/json',...(authToken?{Authorization:`Bearer ${authToken}`}:{})},body:JSON.stringify({code:appliedCoupon,cart:commerceCartPayload(),phone:document.getElementById('ship-phone')?.value||currentUser?.phone||''})});const data=await res.json();if(!res.ok||!data.success){appliedCoupon=null;discountAmount=0;appliedCouponGift=null;saveCartToStorage();const message=document.getElementById('coupon-message');if(message){message.textContent=data.error||'This coupon no longer applies to the cart.';message.className='text-sm mt-2 text-red-600';}renderCart();return;}const nextDiscount=Number(data.discountAmount||0);appliedCouponGift=data.quote?.freeGift||null;if(nextDiscount!==discountAmount||appliedCouponGift){discountAmount=nextDiscount;saveCartToStorage();renderCart();}}catch{}
 }
 async function loadCouponSuggestions(){
 ensureCouponSuggestionsUI();
@@ -3967,6 +3971,9 @@ try {
 const orders = await fetchMyOrders();
 const order = orders.find(o => String(o._id) === String(orderId) || String(o.orderId) === String(orderId));
 if (!order) throw new Error('Order not found');
+const invoiceName = window.prompt('Name to show on this invoice:', order.name || 'Customer');
+if (invoiceName === null) return;
+order.invoiceCustomerName = invoiceName.trim() || order.name || 'Customer';
 await generateOrderInvoicePDF(order);
 } catch (err) {
 alert(err.message || 'Could not generate invoice.');
@@ -4050,7 +4057,7 @@ doc.setTextColor(...textDark);
 doc.text('BILLED TO:', 14, 58);
 doc.setFontSize(10);
 doc.setFont('helvetica', 'normal');
-doc.text(order.name || 'Customer', 14, 64);
+doc.text(order.invoiceCustomerName || order.name || 'Customer', 14, 64);
 let currentYOffset = 69;
 if (order.phone) {
 doc.text(`Ph: ${order.phone}`, 14, currentYOffset);
@@ -4064,21 +4071,35 @@ currentYOffset += splitAddress.length * 4.5;
 }
 
 const items = Array.isArray(order.items) ? order.items : [];
+const computedSubtotal = items.reduce((sum, item) => sum + storefrontOrderItemLineTotal(item), 0);
+const subtotal = Number.isFinite(Number(order.subtotal)) ? Number(order.subtotal) : computedSubtotal;
+const discount = Math.min(subtotal, Math.max(0, Number(order.discount || 0)));
+const discountCents = Math.round(discount * 100);
+let allocatedDiscountCents = 0;
+let cumulativeGross = 0;
+const lineDiscounts = items.map((item, index) => {
+const lineGross = storefrontOrderItemLineTotal(item);
+cumulativeGross += lineGross;
+const cumulativeDiscountCents = index === items.length - 1
+? discountCents
+: Math.round((computedSubtotal > 0 ? cumulativeGross / computedSubtotal * discountCents : 0));
+const lineDiscount = (cumulativeDiscountCents - allocatedDiscountCents) / 100;
+allocatedDiscountCents = cumulativeDiscountCents;
+return lineDiscount;
+});
 const rows = items.map((item, index) => [
 index + 1,
 `${item.name || 'Item'}${item.size ? ` ${item.size}` : ''}`,
 item.category || item.type || (item.itemType === 'perfume_card' ? 'Perfume Card' : item.itemType === 'bundle' ? 'Custom Set' : 'Perfume'),
 storefrontOrderItemQuantity(item),
-`Rs ${storefrontOrderItemLineTotal(item).toFixed(2)}`
+`Rs ${storefrontOrderItemLineTotal(item).toFixed(2)}`,
+`Rs ${Math.max(0, storefrontOrderItemLineTotal(item) - lineDiscounts[index]).toFixed(2)}`
 ]);
-const computedSubtotal = items.reduce((sum, item) => sum + storefrontOrderItemLineTotal(item), 0);
-const subtotal = Number.isFinite(Number(order.subtotal)) ? Number(order.subtotal) : computedSubtotal;
-const discount = Number(order.discount || 0);
 const shipping = Number(order.shipping || 0);
 const startTableY = Math.max(90, currentYOffset + 8);
 doc.autoTable({
 startY: startTableY,
-head: [['#', 'Item Description', 'Type', 'Qty', 'Gross Total']],
+head: [['#', 'Item Description', 'Type', 'Qty', 'Gross Total', 'Discounted Price']],
 body: rows,
 theme: 'plain',
 headStyles: { fillColor: [250, 250, 250], textColor: gold, fontStyle: 'bold', lineWidth: 0.1, lineColor: [220, 220, 220] },
@@ -4087,7 +4108,8 @@ columnStyles: {
 0: { cellWidth: 10 },
 2: { cellWidth: 25, halign: 'center' },
 3: { cellWidth: 15, halign: 'center' },
-4: { halign: 'right' }
+4: { halign: 'right' },
+5: { halign: 'right' }
 },
 margin: { left: 14, right: 14 }
 });
@@ -4097,7 +4119,7 @@ const rightAlignX = pageWidth - 14;
 const boxX = pageWidth - 90;
 const showDiscount = discount > 0;
 const showShipping = shipping !== 0;
-const boxHeight = 15 + (showDiscount ? 12 : 0) + (showShipping ? 6 : 0);
+const boxHeight = 21 + (showDiscount ? 6 : 0) + (showShipping ? 6 : 0);
 let sumY = finalY + 12;
 doc.setFillColor(250, 250, 250);
 doc.setDrawColor(220, 220, 220);
@@ -4113,12 +4135,12 @@ if (showDiscount) {
 doc.text('Discount:', labelX, sumY);
 doc.text(`- Rs ${discount.toFixed(2)}`, rightAlignX, sumY, { align: 'right' });
 sumY += 6;
+}
 doc.setFont('helvetica', 'bold');
 doc.text('Taxable Value:', labelX, sumY);
 doc.text(`Rs ${(subtotal - discount).toFixed(2)}`, rightAlignX, sumY, { align: 'right' });
 sumY += 6;
 doc.setFont('helvetica', 'normal');
-}
 if (showShipping) {
 doc.text('Shipping:', labelX, sumY);
 doc.text(`Rs ${shipping.toFixed(2)}`, rightAlignX, sumY, { align: 'right' });
